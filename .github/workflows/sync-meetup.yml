@@ -38,10 +38,22 @@ jobs:
           title: 'chore: actualizar eventos de Meetup'
           body: 'Actualización automática de los eventos de Meetup.'
           base: ${{ github.event.repository.default_branch }}
-      - name: Activar auto-merge
-        if: steps.create-pull-request.outputs.pull-request-operation == 'created' || steps.create-pull-request.outputs.pull-request-operation == 'updated'
-        uses: peter-evans/enable-pull-request-automerge@v3
-        with:
-          token: ${{ secrets.MEETUP_SYNC_TOKEN }}
-          pull-request-number: ${{ steps.create-pull-request.outputs.pull-request-number }}
-          merge-method: squash
+      - name: Fusionar la agenda cuando GitHub confirme que está lista
+        if: steps.create-pull-request.outputs.pull-request-number
+        env:
+          GH_TOKEN: ${{ secrets.MEETUP_SYNC_TOKEN }}
+          PR: ${{ steps.create-pull-request.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.create-pull-request.outputs.pull-request-head-sha }}
+        run: |
+          # GitHub puede estar calculando la fusionabilidad o esperando a Vercel.
+          for attempt in {1..36}; do
+            status=$(gh pr view "$PR" --json mergeStateStatus --jq .mergeStateStatus)
+            echo "PR #$PR ($attempt/36): $status"
+            case "$status" in
+              CLEAN) exec gh pr merge "$PR" --squash --match-head-commit "$HEAD_SHA" ;;
+              UNKNOWN|UNSTABLE|BLOCKED) sleep 5 ;;
+              *) break ;;
+            esac
+          done
+          echo "::error::No se pudo fusionar la PR #$PR (estado $status)."
+          exit 1
